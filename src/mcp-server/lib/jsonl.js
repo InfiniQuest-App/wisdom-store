@@ -190,7 +190,7 @@ export function readJsonl(filePath, { lightweight = false } = {}) {
  * chunk boundary; `leftover` rejoins a line split across chunks. The fd is closed
  * in `finally`, so an early `break`/`return` by the consumer still releases it.
  */
-function* iterJsonlLines(filePath) {
+function* iterJsonlLines(filePath, { endByte = null } = {}) {
   const CHUNK = 8 * 1024 * 1024; // 8 MB
   const decoder = new StringDecoder('utf8');
   const buf = Buffer.allocUnsafe(CHUNK);
@@ -200,7 +200,16 @@ function* iterJsonlLines(filePath) {
   try {
     let position = 0;
     let bytesRead;
-    while ((bytesRead = fs.readSync(fd, buf, 0, CHUNK, position)) > 0) {
+    // `endByte` bounds the read to a byte offset captured earlier, so callers can
+    // iterate a consistent SNAPSHOT of a file that a live writer is still
+    // appending to. Without it, a concurrent append changes what the iteration
+    // sees midway through — which is what made rewrites unable to reason about
+    // the file they were rebuilding.
+    while (true) {
+      const want = endByte == null ? CHUNK : Math.min(CHUNK, endByte - position);
+      if (want <= 0) break;
+      bytesRead = fs.readSync(fd, buf, 0, want, position);
+      if (bytesRead <= 0) break;
       position += bytesRead;
       const text = leftover + decoder.write(buf.subarray(0, bytesRead));
       const parts = text.split('\n');
@@ -398,7 +407,7 @@ export function rewriteLine(filePath, lineIndex, newData) {
   // target stays 0. Left unchanged — fixing it is a separate behavior decision.)
   let actualIndex = 0;
   let nonEmptyCount = 0;
-  for (const { index, line } of iterJsonlLines(filePath)) {
+  for (const { index, line } of iterJsonlLines(filePath, { endByte: sizeBefore })) {
     if (line.trim()) {
       if (nonEmptyCount === lineIndex) { actualIndex = index; break; }
       nonEmptyCount++;
@@ -406,32 +415,80 @@ export function rewriteLine(filePath, lineIndex, newData) {
   }
   const replacement = JSON.stringify(newData);
 
-  // Race guard: if the file grew while we were reading, a live writer (likely
-  // Claude Code appending a new message) just added bytes we'd silently clobber.
-  // Refuse rather than lose data.
-  const sizeNow = fs.statSync(filePath).size;
-  if (sizeNow !== sizeBefore) {
-    throw new Error(
-      `prune_context: file ${filePath} was modified concurrently ` +
-      `(size ${sizeBefore} → ${sizeNow}). ` +
-      `Aborting to avoid overwriting the writer's appended data. Retry the prune.`
-    );
-  }
-
-  // Pass 2 — stream to a tmp file, replacing the target line. Writing each
-  // segment joined by '\n' reproduces the old `lines.join('\n')` exactly,
-  // including a trailing-newline file's final '' segment. Atomic swap via
-  // same-dir tmp + rename (cross-fs renames degrade to non-atomic copy+delete).
+  // Pass 2 — stream the SNAPSHOT (first `sizeBefore` bytes) to a tmp file,
+  // replacing the target line. Writing each segment joined by '\n' reproduces the
+  // old `lines.join('\n')` exactly, including a trailing-newline file's final ''
+  // segment — so the tmp is byte-identical to the snapshot apart from the one
+  // intended replacement. Atomic swap via same-dir tmp + rename (cross-fs renames
+  // degrade to non-atomic copy+delete).
   const tmpPath = filePath + '.tmp-' + process.pid + '-' + Date.now();
+  // Declared out here (not inside the try) because the post-rename tail rescue
+  // below needs both AFTER the try/catch has closed: `inFd` keeps the old inode
+  // readable once the rename detaches it, and `copiedUpTo` marks how far we got.
+  let inFd = null;
+  let copiedUpTo = sizeBefore;
   const outFd = fs.openSync(tmpPath, 'w');
   try {
     let first = true;
-    for (const { index, line } of iterJsonlLines(filePath)) {
+    for (const { index, line } of iterJsonlLines(filePath, { endByte: sizeBefore })) {
       if (!first) fs.writeSync(outFd, '\n');
       fs.writeSync(outFd, index === actualIndex ? replacement : line);
       first = false;
     }
-    fs.fsyncSync(outFd); // flush to disk before the rename makes it live (power-loss safety)
+
+    // APPEND-TOLERANT TAIL COPY.
+    //
+    // Previously any size change between read and write aborted the whole
+    // operation. That is correct for a rewrite but wrong for an APPEND, and an
+    // append is the only thing a live writer actually does to a transcript. The
+    // result was that a busy session could never win the race: every attempt
+    // aborted, so the rewrite path was effectively unavailable exactly when it
+    // was most needed (repeated consecutive aborts on an actively-streaming
+    // session).
+    //
+    // Since the tmp reproduces the snapshot byte-for-byte (modulo the replaced
+    // line, which lies inside the snapshot), any bytes written past `sizeBefore`
+    // are a pure suffix and can be copied over verbatim. We loop because the
+    // writer may append again while we are copying; each pass is small.
+    //
+    // A SHRINK is different in kind — it means something rewrote rather than
+    // appended, so our snapshot no longer describes the file and we must abort.
+    const COPY_BUF = Buffer.allocUnsafe(1 * 1024 * 1024);
+    inFd = fs.openSync(filePath, 'r');
+    try {
+      for (let pass = 0; pass < 10; pass++) {
+        const liveSize = fs.statSync(filePath).size;
+        if (liveSize < copiedUpTo) {
+          throw new Error(
+            `rewriteLine: file ${filePath} SHRANK during rewrite ` +
+            `(${copiedUpTo} → ${liveSize}). That is a concurrent rewrite, not an ` +
+            `append — aborting rather than reconstructing from a stale snapshot.`
+          );
+        }
+        if (liveSize === copiedUpTo) {
+          // Stable — but fsync BEFORE declaring victory, not after. fsync on a
+          // large file is slow, and anything appended while it runs would land on
+          // the old inode and be destroyed by the rename. Measured: with fsync
+          // after the stability check, a fast writer lost thousands of appended
+          // lines per rewrite. Syncing here and then re-checking narrows the
+          // vulnerable window to stat→rename.
+          fs.fsyncSync(outFd);
+          if (fs.statSync(filePath).size === copiedUpTo) break; // still stable → safe to swap
+          continue; // it grew during the sync; carry those bytes too
+        }
+        while (copiedUpTo < liveSize) {
+          const want = Math.min(COPY_BUF.length, liveSize - copiedUpTo);
+          const got = fs.readSync(inFd, COPY_BUF, 0, want, copiedUpTo);
+          if (got <= 0) break;
+          fs.writeSync(outFd, COPY_BUF, 0, got);
+          copiedUpTo += got;
+        }
+      }
+    } catch (e) {
+      try { fs.closeSync(inFd); } catch (_) {}
+      inFd = null;
+      throw e;
+    }
   } catch (e) {
     fs.closeSync(outFd);
     try { fs.unlinkSync(tmpPath); } catch (_) {}
@@ -439,23 +496,53 @@ export function rewriteLine(filePath, lineIndex, newData) {
   }
   fs.closeSync(outFd);
 
-  // Final race re-check: a writer could have appended during pass 2 (after the
-  // guard above). Stricter than the legacy single check — abort rather than ship
-  // a tmp built from a file that changed underneath us.
-  const sizeAfter = fs.statSync(filePath).size;
-  if (sizeAfter !== sizeBefore) {
-    try { fs.unlinkSync(tmpPath); } catch (_) {}
-    throw new Error(
-      `prune_context: file ${filePath} was modified concurrently during rewrite ` +
-      `(size ${sizeBefore} → ${sizeAfter}). Aborting to avoid data loss. Retry the prune.`
-    );
-  }
-
   try {
     fs.renameSync(tmpPath, filePath);
   } catch (e) {
+    if (inFd !== null) { try { fs.closeSync(inFd); } catch (_) {} }
     try { fs.unlinkSync(tmpPath); } catch (_) {}
     throw e;
+  }
+
+  // POST-RENAME TAIL RESCUE.
+  //
+  // Between the final stability check and the rename there is a window where an
+  // append lands on the OLD inode — which the rename then detaches, destroying
+  // those bytes. Narrowing the window (see the fsync ordering above) took the
+  // measured loss from thousands of lines to a handful, but not to zero.
+  //
+  // `inFd` is still open on that old inode, and an unlinked-but-open file is
+  // fully readable. So anything that slipped in is recoverable: read past
+  // `copiedUpTo` and append it to the newly-installed file. This closes the gap
+  // rather than merely shrinking it.
+  //
+  // Writers that append by PATH (open/write/close per message, which is how
+  // transcripts are written) target the NEW file immediately after the rename,
+  // so the old inode stops growing here and this rescue is final.
+  try {
+    const strandedSize = fs.fstatSync(inFd).size;
+    if (strandedSize > copiedUpTo) {
+      const RESCUE = Buffer.allocUnsafe(1 * 1024 * 1024);
+      const liveFd = fs.openSync(filePath, 'a');
+      try {
+        let at = copiedUpTo;
+        while (at < strandedSize) {
+          const want = Math.min(RESCUE.length, strandedSize - at);
+          const got = fs.readSync(inFd, RESCUE, 0, want, at);
+          if (got <= 0) break;
+          fs.writeSync(liveFd, RESCUE, 0, got);
+          at += got;
+        }
+        fs.fsyncSync(liveFd);
+      } finally {
+        fs.closeSync(liveFd);
+      }
+    }
+  } catch (_) {
+    // Best-effort: the swap already succeeded, so a rescue failure must not
+    // present as a failed rewrite.
+  } finally {
+    try { fs.closeSync(inFd); } catch (_) {}
   }
 }
 
