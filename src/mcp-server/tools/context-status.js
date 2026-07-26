@@ -42,11 +42,22 @@ export async function handleContextStatus(args) {
   let otherMessages = 0;
   let totalTokens = 0;
   let thinkingTokens = 0;
+  // The model drives the context window, and getting it wrong is not cosmetic:
+  // reporting "100% of 200k" to a session that actually has 1M tells it to prune
+  // when it has two thirds of its window free. Observed 2026-07-26 on a live
+  // Opus session reading 313K tokens: this tool said 100%, the truth was ~31%.
+  let lastModel = null;
 
   for (const entry of chain) {
     const type = entry.data.type;
     if (type === 'user') userMessages++;
-    else if (type === 'assistant') assistantMessages++;
+    else if (type === 'assistant') {
+      assistantMessages++;
+      // Assistant entries carry the model that produced them; the most recent
+      // one is the session's current model.
+      const m = entry.data.message && entry.data.message.model;
+      if (m) lastModel = m;
+    }
     else if (type === 'tool_result' || type === 'tool_use') toolMessages++;
     else otherMessages++;
 
@@ -73,9 +84,32 @@ export async function handleContextStatus(args) {
   const orphanedMessages = entries.length - chain.length;
   const conversationId = filePath.match(/([a-f0-9-]+)\.jsonl$/)?.[1] || 'unknown';
 
-  // Estimate context usage (rough: 200k token window)
-  const contextWindow = 200000;
-  const usagePercent = Math.min(100, Math.round((totalTokens / contextWindow) * 100));
+  // Context window is MODEL-DEPENDENT. Hardcoding 200k under-reported the
+  // window by 5x for every current model except Haiku, which inverts the advice
+  // this tool exists to give: a session at 313K tokens on a 1M model was told
+  // "100%", i.e. prune now, when ~69% of its window was free.
+  //
+  // A percentage is only meaningful against the right denominator — so report
+  // BOTH, and name the model. Sessions genuinely misremember their own window,
+  // and a bare percentage lets that error stand uncorrected.
+  const MODEL_CONTEXT_WINDOW = { opus: 1000000, sonnet: 1000000, fable: 1000000, haiku: 200000 };
+  const modelFamily = (() => {
+    const t = String(lastModel || '').toLowerCase();
+    for (const f of ['opus', 'sonnet', 'fable', 'haiku']) if (t.includes(f)) return f;
+    return null;
+  })();
+  // Unknown model: assume the smaller window. Over-reporting usage prompts a
+  // harmless extra prune; under-reporting lets a session run into a wall.
+  const contextWindow = MODEL_CONTEXT_WINDOW[modelFamily] || 200000;
+  // NOT clamped to 100. An over-budget session is a real and actionable state,
+  // and Math.min(100, ...) made it indistinguishable from exactly-full.
+  const usagePercent = Math.round((totalTokens / contextWindow) * 100);
+  const windowLabel = contextWindow >= 1000000
+    ? `${contextWindow / 1000000}M`
+    : `${Math.round(contextWindow / 1000)}k`;
+  const modelLabel = lastModel
+    ? `${lastModel} → ${windowLabel}`
+    : `model unknown, assuming ${windowLabel}`;
 
   // Bloat detection
   const bloatIndicators = [];
@@ -106,7 +140,8 @@ export async function handleContextStatus(args) {
     `### Token Estimate`,
     `- **Estimated tokens**: ~${totalTokens.toLocaleString()}${isLarge ? ' (rough — from line length)' : ''}`,
     !isLarge ? `- **Thinking tokens**: ~${thinkingTokens.toLocaleString()} (${totalTokens > 0 ? Math.round((thinkingTokens / totalTokens) * 100) : 0}%)` : '',
-    `- **Context usage**: ~${usagePercent}% of 200k window`,
+    `- **Context usage**: ~${usagePercent}% of ${windowLabel} window (${modelLabel})`,
+    `- **Headroom**: ~${Math.max(0, contextWindow - totalTokens).toLocaleString()} tokens left`,
     ``,
     `### File Health`,
     `- **Total lines in file**: ${entries.length}`,
