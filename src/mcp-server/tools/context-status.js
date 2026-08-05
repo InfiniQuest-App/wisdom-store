@@ -81,6 +81,47 @@ export async function handleContextStatus(args) {
     }
   }
 
+  // ── THE REAL CONTEXT SIZE IS RECORDED, NOT ESTIMATED ──────────────────────
+  // Every assistant turn carries message.usage from the API. The prompt the model
+  // actually saw = input_tokens + cache_read_input_tokens + cache_creation_input_tokens
+  // — the cache split is just an optimization; the SUM is the true context size,
+  // and it already includes everything the char-length estimate structurally
+  // cannot see: the system prompt, every CLAUDE.md, the MCP tool schemas,
+  // tool_use/tool_result payloads (which live as CONTENT BLOCKS, never top-level
+  // types — so the old estimate's tool counter on line ~61 was always 0), and
+  // thinking. The estimate therefore ran ~3x low and told wedged sessions they
+  // were fine. Read the recorded number instead of guessing at it.
+  // Verified 2026-08-05: on a freshly-pruned chain the recorded sum was 88,786
+  // (~8-9% of a 1M window), matching the pane's own %, while the estimate read
+  // roughly a third of that.
+  let recordedTokens = null;
+  let msgsSinceRecorded = 0;
+  for (let i = chain.length - 1; i >= 0; i--) {
+    if (chain[i].data.type !== 'assistant') continue;
+    // Non-lightweight entries carry the parsed message; lightweight ones (>50MB
+    // files) don't, so re-read just this one line rather than parsing the file.
+    const full = chain[i].data.message
+      ? chain[i].data
+      : (readJsonlLine(filePath, chain[i].line) || null);
+    const usage = full && full.message && full.message.usage;
+    if (usage) {
+      recordedTokens = (usage.input_tokens || 0)
+        + (usage.cache_read_input_tokens || 0)
+        + (usage.cache_creation_input_tokens || 0);
+      // Entries after this turn (a fresh user/tool message not yet answered) are
+      // not in that count, so the real current size is somewhat HIGHER. Right
+      // after a restart the reverse can hold — the last recorded turn predates
+      // the prune — which is why the number is labeled "as of last turn, stale
+      // if just restarted".
+      msgsSinceRecorded = (chain.length - 1) - i;
+      break;
+    }
+  }
+  // Authoritative when present; fall back to the char estimate only when no turn
+  // has been recorded yet (a brand-new session, or the instant after a restart
+  // before the first turn writes a usage record).
+  const effectiveTokens = recordedTokens != null ? recordedTokens : totalTokens;
+
   const orphanedMessages = entries.length - chain.length;
   const conversationId = filePath.match(/([a-f0-9-]+)\.jsonl$/)?.[1] || 'unknown';
 
@@ -103,7 +144,7 @@ export async function handleContextStatus(args) {
   const contextWindow = MODEL_CONTEXT_WINDOW[modelFamily] || 200000;
   // NOT clamped to 100. An over-budget session is a real and actionable state,
   // and Math.min(100, ...) made it indistinguishable from exactly-full.
-  const usagePercent = Math.round((totalTokens / contextWindow) * 100);
+  const usagePercent = Math.round((effectiveTokens / contextWindow) * 100);
   const windowLabel = contextWindow >= 1000000
     ? `${contextWindow / 1000000}M`
     : `${Math.round(contextWindow / 1000)}k`;
@@ -137,11 +178,20 @@ export async function handleContextStatus(args) {
     `- **Tool messages**: ${toolMessages}`,
     otherMessages > 0 ? `- **Other**: ${otherMessages}` : '',
     ``,
-    `### Token Estimate`,
-    `- **Estimated tokens**: ~${totalTokens.toLocaleString()}${isLarge ? ' (rough — from line length)' : ''}`,
-    !isLarge ? `- **Thinking tokens**: ~${thinkingTokens.toLocaleString()} (${totalTokens > 0 ? Math.round((thinkingTokens / totalTokens) * 100) : 0}%)` : '',
+    `### Context Size`,
+    recordedTokens != null
+      ? `- **Recorded**: ~${recordedTokens.toLocaleString()} tokens — API-reported as of the last turn (input + cache). Includes system prompt, CLAUDE.md, tool schemas, tool payloads & thinking.`
+      : `- **Recorded**: none yet — no assistant turn on this chain carries a usage record (fresh session, or just restarted). Using the estimate below until the first turn.`,
+    (recordedTokens != null && msgsSinceRecorded > 0)
+      ? `  - ⚠️ ${msgsSinceRecorded} message(s) added since that turn — actual is somewhat higher.`
+      : '',
+    (recordedTokens != null)
+      ? `  - _As of the last turn; stale right after a restart until the first new turn refreshes it._`
+      : '',
+    `- **Char estimate**: ~${totalTokens.toLocaleString()} tokens${isLarge ? ' (rough — from line length)' : ''} — structurally low (counts text only; misses schemas, tool payloads, system). Shown for comparison.`,
+    !isLarge ? `- **Thinking tokens**: ~${thinkingTokens.toLocaleString()} (${totalTokens > 0 ? Math.round((thinkingTokens / totalTokens) * 100) : 0}% of estimate)` : '',
     `- **Context usage**: ~${usagePercent}% of ${windowLabel} window (${modelLabel})`,
-    `- **Headroom**: ~${Math.max(0, contextWindow - totalTokens).toLocaleString()} tokens left`,
+    `- **Headroom**: ~${Math.max(0, contextWindow - effectiveTokens).toLocaleString()} tokens left`,
     ``,
     `### File Health`,
     `- **Total lines in file**: ${entries.length}`,
