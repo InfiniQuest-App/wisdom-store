@@ -168,7 +168,7 @@ export async function handleContextStatus(args) {
     `## Context Status`,
     ``,
     `**Conversation**: \`${conversationId}\``,
-    `**File size**: ${(fileSize / 1024 / 1024).toFixed(1)} MB`,
+    `**File size**: ${(fileSize / 1024 / 1024).toFixed(1)} MiB`,  // label matches the /1024² math: mislabeling MiB as "MB" makes a reader comparing a decimal-MB figure think the file SHRANK (impossible — transcripts only grow)
     isLarge ? `*(large file — using lightweight parsing)*` : '',
     ``,
     `### Active Chain`,
