@@ -15,7 +15,8 @@ import {
 
 import {
   scanProject,
-  writeSymbols
+  writeSymbols,
+  getHeadSha
 } from '../lib/indexer.js';
 
 export async function handleReindexProject(args) {
@@ -38,7 +39,10 @@ export async function handleReindexProject(args) {
       project: projectRoot,
       scanned: new Date().toISOString(),
       elapsed_ms: elapsed,
-      file_count: result.files.length
+      file_count: result.files.length,
+      head_sha: getHeadSha(projectRoot),
+      truncated: result.truncated === true,
+      max_files: result.maxFiles
     },
     ...result.symbols
   };
@@ -61,8 +65,13 @@ export async function handleReindexProject(args) {
   const exportCount = Object.keys(result.symbols.exports).length;
   const varCount = Object.keys(result.symbols.variables).length;
 
+  const headSha = symbolData._meta.head_sha;
+  const capWarn = result.truncated
+    ? `\n⚠ FILE CAP HIT at max_files=${result.maxFiles} — index INCOMPLETE; raise max_files to scan the whole tree.`
+    : '';
   const summary = [
-    `Indexed ${result.files.length} files in ${elapsed}ms`,
+    `Indexed ${result.files.length} files in ${elapsed}ms` +
+      (headSha ? ` @ ${headSha.slice(0, 8)}` : ` (no git HEAD sha)`) + capWarn,
     ``,
     `### Symbols Found`,
     `- Functions: ${funcCount}`,

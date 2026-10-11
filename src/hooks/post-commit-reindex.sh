@@ -50,9 +50,24 @@ fi
 # Reindex in background
 (
   cd "$WISDOM_STORE" && node --input-type=module -e "
-    import { scanProject, writeSymbols } from './src/mcp-server/lib/indexer.js';
-    const symbols = await scanProject('$PROJECT_ROOT', { maxDepth: 8, maxFiles: 2000 });
-    writeSymbols('$WISDOM_DIR', symbols);
+    import { scanProject, writeSymbols, getHeadSha } from './src/mcp-server/lib/indexer.js';
+    // scanProject is synchronous and returns { files, symbols, truncated, maxFiles };
+    // write the SAME { _meta, ...categories } shape the reindex_project tool writes,
+    // so check_symbols / search_code read a consistent registry after a commit.
+    const result = scanProject('$PROJECT_ROOT', { maxDepth: 8, maxFiles: 2000 });
+    const symbolData = {
+      _meta: {
+        project: '$PROJECT_ROOT',
+        scanned: new Date().toISOString(),
+        elapsed_ms: 0,
+        file_count: result.files.length,
+        head_sha: getHeadSha('$PROJECT_ROOT'),
+        truncated: result.truncated === true,
+        max_files: result.maxFiles
+      },
+      ...result.symbols
+    };
+    writeSymbols('$WISDOM_DIR', symbolData);
   " 2>/dev/null
 ) &
 

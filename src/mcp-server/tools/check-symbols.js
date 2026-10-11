@@ -18,7 +18,8 @@ import {
 
 import {
   checkSymbols,
-  readSymbols
+  readSymbols,
+  getHeadSha
 } from '../lib/indexer.js';
 
 export async function handleCheckSymbols(args) {
@@ -45,6 +46,24 @@ export async function handleCheckSymbols(args) {
   const result = checkSymbols(args.symbols, symbolCategories);
 
   const lines = [];
+
+  // D2 freshness: warn when the registry was built from a different HEAD than the
+  // working tree now has — a symbol added or removed since the stamped sha won't be
+  // reflected. No sha on the index means it predates D2.
+  const currentSha = getHeadSha(projectRoot);
+  const indexedSha = _meta && _meta.head_sha;
+  if (currentSha && indexedSha && currentSha !== indexedSha) {
+    lines.push(
+      `⚠ Registry is STALE: built at ${indexedSha.slice(0, 8)}, HEAD is now ${currentSha.slice(0, 8)}. ` +
+        'Run `reindex_project` for current results.',
+      ''
+    );
+  } else if (currentSha && !indexedSha) {
+    lines.push(
+      '⚠ Registry has no HEAD sha (pre-D2 index); can\'t verify freshness — consider `reindex_project`.',
+      ''
+    );
+  }
 
   // Only report issues (context-efficient)
   if (result.fuzzy.length > 0) {

@@ -16,6 +16,7 @@
 import fs from 'fs';
 import path from 'path';
 import { parse, Lang } from '@ast-grep/napi';
+import { execSync } from 'child_process';
 
 // Directories to always skip
 const SKIP_DIRS = new Set([
@@ -63,8 +64,28 @@ export function scanProject(projectRoot, options = {}) {
   // Read .gitignore for extra skip dirs
   const extraSkip = readGitignoreDirs(projectRoot);
 
-  walkDir(projectRoot, projectRoot, files, symbols, 0, maxDepth, maxFiles, extraSkip);
-  return { files, symbols };
+  // capState.hit is set true only when the FILES cap (not the depth cap) stops the
+  // walk, so callers can report a silent truncation instead of hiding it (D2).
+  const capState = { hit: false };
+  walkDir(projectRoot, projectRoot, files, symbols, 0, maxDepth, maxFiles, extraSkip, capState);
+  return { files, symbols, truncated: capState.hit, filesSeen: files.length, maxFiles };
+}
+
+/**
+ * Resolve the git HEAD sha of a project tree, or null if it is not a git repo
+ * (or git is unavailable). D2 freshness stamps the index with the sha it was built
+ * from; readers reindex when the tree's current HEAD differs.
+ */
+export function getHeadSha(projectRoot) {
+  try {
+    return execSync('git rev-parse HEAD', {
+      cwd: projectRoot,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore']
+    }).trim() || null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -89,8 +110,9 @@ function readGitignoreDirs(projectRoot) {
   return dirs;
 }
 
-function walkDir(dir, projectRoot, files, symbols, depth, maxDepth, maxFiles, extraSkip) {
-  if (depth > maxDepth || files.length >= maxFiles) return;
+function walkDir(dir, projectRoot, files, symbols, depth, maxDepth, maxFiles, extraSkip, capState) {
+  if (depth > maxDepth) return;
+  if (files.length >= maxFiles) { if (capState) capState.hit = true; return; }
 
   let entries;
   try {
@@ -100,7 +122,7 @@ function walkDir(dir, projectRoot, files, symbols, depth, maxDepth, maxFiles, ex
   entries.sort((a, b) => a.name.localeCompare(b.name));
 
   for (const entry of entries) {
-    if (files.length >= maxFiles) break;
+    if (files.length >= maxFiles) { if (capState) capState.hit = true; break; }
     if (entry.name.startsWith('.') && entry.name !== '.env.example') continue;
     if (SKIP_DIRS.has(entry.name)) continue;
     if (extraSkip && extraSkip.has(entry.name)) continue;
@@ -110,7 +132,7 @@ function walkDir(dir, projectRoot, files, symbols, depth, maxDepth, maxFiles, ex
     const fullPath = path.join(dir, entry.name);
 
     if (entry.isDirectory()) {
-      walkDir(fullPath, projectRoot, files, symbols, depth + 1, maxDepth, maxFiles, extraSkip);
+      walkDir(fullPath, projectRoot, files, symbols, depth + 1, maxDepth, maxFiles, extraSkip, capState);
       continue;
     }
 
