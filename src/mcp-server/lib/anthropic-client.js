@@ -5,7 +5,7 @@
  * silently fall back to API key (which would charge his API budget). Tools
  * must opt in explicitly via `allowApiKey: true` to use ANTHROPIC_API_KEY.
  *
- * Investigation result (claude-loop136, 2026-05-09): in this MCP subprocess,
+ * Investigation result (2026-05-09): in this MCP subprocess,
  * NO `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` env var is exported
  * (only `AI_AGENT`, `CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_CODE_EXECPATH`).
  * So the SDK won't auto-resolve OAuth — we read `~/.claude/.credentials.json`

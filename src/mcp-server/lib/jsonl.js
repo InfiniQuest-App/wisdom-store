@@ -36,8 +36,8 @@ export function projectHash(cwd) {
  * Why this matters: findConversationFile()'s "most recently modified JSONL in
  * the project dir" fallback is ambiguous when multiple workers share a project
  * directory — any of them writing flips "most recent" to that worker's file,
- * silently routing slash-command sends to the wrong session (loop146 bug:
- * /add-dir from loop146 routed to loop11 because loop11 had written more
+ * silently routing slash-command sends to the wrong session (observed bug:
+ * /add-dir from session A routed to session B because B had written more
  * recently in the shared ExampleProject project).
  *
  * Returns the UUID string, or null if the parent's cmdline lacks --resume
@@ -175,7 +175,7 @@ export function readJsonl(filePath, { lightweight = false } = {}) {
 
 /**
  * Yield every line of a JSONL file via a CHUNKED synchronous read, so we never
- * build the whole file as one string (loop45/loop120/loop74 diag, 2026-06-15).
+ * build the whole file as one string (diagnosed 2026-06-15).
  *
  * A plain `fs.readFileSync(filePath,'utf8')` throws "Cannot create a string
  * longer than 0x1fffffe8 characters" once a transcript exceeds Node's ~512MB max

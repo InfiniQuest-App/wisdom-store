@@ -569,7 +569,7 @@ const TOOLS = [
         },
         disable_prefilter: {
           type: 'boolean',
-          description: 'Default false. When false, obviously-discardable turns (single-entry, multi-entry no-tool-use under 700 chars) skip the Haiku call and get a synthetic summary. Validated 100% precision on loop168 — saves ~30% Pass 1 cost. Set true to force every turn through Haiku for comparison testing.',
+          description: 'Default false. When false, obviously-discardable turns (single-entry, multi-entry no-tool-use under 700 chars) skip the Haiku call and get a synthetic summary. Validated 100% precision on a long real session — saves ~30% Pass 1 cost. Set true to force every turn through Haiku for comparison testing.',
           default: false
         },
         allowApiKey: {
@@ -615,7 +615,7 @@ const TOOLS = [
         thinking_marker_style: {
           type: 'string',
           enum: ['minimal', 'verbose'],
-          description: 'How to mark a condensed thinking block. Default "minimal" = single short marker like "[thinking elided]" — empirical evidence on loop168 shows verbose markers added ~17K body tokens across 234 condensations. "verbose" = embed Pass 1 turn summary if a v2 plan exists.',
+          description: 'How to mark a condensed thinking block. Default "minimal" = single short marker like "[thinking elided]" — empirical evidence on a long real session shows verbose markers added ~17K body tokens across 234 condensations. "verbose" = embed Pass 1 turn summary if a v2 plan exists.',
           default: 'minimal'
         },
         summarize_with_llm: {

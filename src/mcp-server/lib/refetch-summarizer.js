@@ -262,15 +262,15 @@ Tool: mcp__orchestrator__list_workers
 Args: {}
 Content:
 [
-  { "sessionId": "claude-loop170", "status": "active", "lastActivity": "2026-05-12T18:30:00Z", "currentTask": "app-feedback-widget" },
-  { "sessionId": "claude-loop171", "status": "active", "lastActivity": "2026-05-12T18:25:00Z", "currentTask": "acme-app-integration" },
-  { "sessionId": "claude-loop172", "status": "idle", "lastActivity": "2026-05-12T17:50:00Z", "currentTask": null },
-  { "sessionId": "claude-loop173", "status": "active", "lastActivity": "2026-05-12T18:32:00Z", "currentTask": "app-group-management-ui" },
-  { "sessionId": "claude-loop174", "status": "completed", "lastActivity": "2026-05-12T16:00:00Z", "currentTask": "reactions-research" }
+  { "sessionId": "worker-170", "status": "active", "lastActivity": "2026-05-12T18:30:00Z", "currentTask": "app-feedback-widget" },
+  { "sessionId": "worker-171", "status": "active", "lastActivity": "2026-05-12T18:25:00Z", "currentTask": "acme-app-integration" },
+  { "sessionId": "worker-172", "status": "idle", "lastActivity": "2026-05-12T17:50:00Z", "currentTask": null },
+  { "sessionId": "worker-173", "status": "active", "lastActivity": "2026-05-12T18:32:00Z", "currentTask": "app-group-management-ui" },
+  { "sessionId": "worker-174", "status": "completed", "lastActivity": "2026-05-12T16:00:00Z", "currentTask": "reactions-research" }
 ]
 
 CORRECT OUTPUT:
-List of 5 workers from orchestrator. Active: loop170 (app-feedback-widget), loop171 (acme-app-integration), loop173 (app-group-management-ui). Idle: loop172. Completed: loop174 (reactions-research). Most recent activity: loop173 at 18:32.
+List of 5 workers from orchestrator. Active: worker-170 (app-feedback-widget), worker-171 (acme-app-integration), worker-173 (app-group-management-ui). Idle: worker-172. Completed: worker-174 (reactions-research). Most recent activity: worker-173 at 18:32.
 
 ═══════════════════════════════════════════════════════════════════
 EXAMPLE 8b — Grep output with line numbers (PRESERVE the line numbers!)
@@ -325,7 +325,7 @@ index abc1234..def5678 100644
 @@ -10,6 +10,11 @@ export async function refreshToken(rawToken, opts = {}) {
    if (!rawToken) throw new Error('TOKEN_MISSING');
    const decoded = jwt.verify(rawToken, getKey(opts.kid));
-+  // P1 fix (loop151 task #34): validate exp BEFORE re-issuing
++  // P1 fix (task #34): validate exp BEFORE re-issuing
 +  // Previously refreshToken happily issued new tokens for already-expired
 +  // refresh tokens, defeating revocation windows. Test added.
 +  if (decoded.exp * 1000 < Date.now()) throw new Error('TOKEN_EXPIRED');
@@ -345,7 +345,7 @@ index zxy9876..wvu5432 100644
 +  });
 
 CORRECT OUTPUT:
-Diff HEAD~1..HEAD across 2 files. src/auth/refreshToken.js: +5 lines adding TOKEN_EXPIRED check before re-issuing (P1 fix per loop151 task #34 — closes revocation-window gap). src/auth/__tests__/refreshToken.test.js: +6 lines adding \`rejects expired refresh tokens\` test.
+Diff HEAD~1..HEAD across 2 files. src/auth/refreshToken.js: +5 lines adding TOKEN_EXPIRED check before re-issuing (P1 fix per task #34 — closes revocation-window gap). src/auth/__tests__/refreshToken.test.js: +6 lines adding \`rejects expired refresh tokens\` test.
 
 ═══════════════════════════════════════════════════════════════════
 EXAMPLE 11 — Read of long config / data file (truncated to first ~100 lines)

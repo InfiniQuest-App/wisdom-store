@@ -4,7 +4,7 @@
  * Detects "obviously discardable" turns without needing a Haiku call. Saves
  * ~30% of Pass 1 cost on typical orchestrator/worker conversations.
  *
- * Validated empirically on loop168 (250 turns, ground-truth from Haiku Pass 1):
+ * Validated empirically on a long real session (250 turns, ground-truth from Haiku Pass 1):
  *   - Precision: 100% (74/74 flagged turns also Haiku-discardable)
  *   - Recall:    85% (74/87 of Haiku-discardable caught)
  *
@@ -68,7 +68,7 @@ export function preFilterTurn(turn, fullEntries) {
 
   // Multi-entry but no tool_use AND modest content — agent acked, user kept warm,
   // status check etc. The 700-char threshold was empirically validated to give
-  // 100% precision on loop168 — content > 700 chars is more likely to contain
+  // 100% precision on a long real session — content > 700 chars is more likely to contain
   // a load-bearing decision worth Haiku-classifying.
   const totalChars = totalContentChars(fullEntries);
   if (

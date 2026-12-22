@@ -97,7 +97,7 @@ export async function handleAddDir(args) {
 
   // Scope validation. add_dir must not let a worker widen its permission
   // scope to arbitrary filesystem paths — that defeats the per-project Read
-  // allowlist tightening (e.g. CPR's scope is project-only, but pre-fix
+  // allowlist tightening (e.g. a project-only scope, but pre-fix
   // add_dir({ path: "/etc" }) was succeeding). Allowed roots are the
   // caller's project root + sibling worktrees only. No `force:true` escape
   // hatch — wider scope is user-only territory via manual /add-dir.
@@ -122,7 +122,7 @@ export async function handleAddDir(args) {
   // to findConversationFile()'s most-recently-modified-JSONL heuristic here: when
   // multiple workers share a project directory, that heuristic silently picks
   // whichever sibling wrote most recently, routing /add-dir to the wrong pane
-  // (loop146 → loop11 bug). Per acceptance criteria: fail loudly instead.
+  // (observed cross-session bug). Per acceptance criteria: fail loudly instead.
   let convId = args.conversation_id;
   if (!convId) {
     convId = findCallerConvIdFromParent();

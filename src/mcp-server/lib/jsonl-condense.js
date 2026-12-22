@@ -109,7 +109,7 @@ const TOOL_ARGS_FIELDS = {
   'TaskCreate': ['description'],
   'mcp__orchestrator__create_session': ['initialTask'],
   'mcp__orchestrator__assign_task': ['task']
-  // NOTE: Edit/Write/manualFileEdit/manualFileWrite REMOVED per loop16 field
+  // NOTE: Edit/Write/manualFileEdit/manualFileWrite REMOVED per field
   // report (2026-05-12). Their old_string/new_string args are the canonical
   // record of what was edited in the chain — not reliably recoverable from git
   // (mid-task, uncommitted) and not re-fetchable from anywhere live. Same class
@@ -339,7 +339,7 @@ function extractLastParagraph(text) {
 }
 
 // Default minimal marker — keeps body-token cost near zero. Empirical evidence
-// from loop168: verbose markers (Pass 1 summary embedded) added ~17K body tokens
+// from a long real session: verbose markers (Pass 1 summary embedded) added ~17K body tokens
 // across 234 condensations. The model can re-derive the turn outcome from its own
 // actions in the same turn; the marker doesn't need to repeat that.
 function thinkingMarker({ originalLength, source, summary, style = 'minimal' }) {

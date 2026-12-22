@@ -3,7 +3,7 @@
 # Useful after inject_context to reload the conversation.
 #
 # Usage: ./send-resume.sh <tmux-session-name>
-# Example: ./send-resume.sh claude-loop1
+# Example: ./send-resume.sh my-session
 #
 # If you run Claude Code inside tmux, this is a starting point for
 # automating the /resume step after context injection. Timing may
@@ -14,7 +14,7 @@ SESSION="$1"
 
 if [ -z "$SESSION" ]; then
   echo "Usage: $0 <tmux-session-name>"
-  echo "Example: $0 claude-loop1"
+  echo "Example: $0 my-session"
   exit 1
 fi
 

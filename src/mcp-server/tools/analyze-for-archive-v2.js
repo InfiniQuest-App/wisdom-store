@@ -664,7 +664,7 @@ export async function handleAnalyzeForArchiveV2(args = {}) {
 
   // Apply heuristic pre-filter: turns that are obviously discardable get a
   // synthetic summary without a Haiku call (~30% cost savings on typical
-  // orchestrator/worker conversations, validated 100% precision on loop168).
+  // orchestrator/worker conversations, validated 100% precision on a long real session).
   // Pre-filtered turns still flow into Pass 2 with their synthetic summary so
   // cross-turn judgment stays complete.
   const turnsForHaiku = [];

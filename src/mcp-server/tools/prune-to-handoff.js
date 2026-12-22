@@ -90,8 +90,8 @@ export async function handlePruneToHandoff(args = {}) {
     // reaching here is a full entry. Falling through to readJsonlLine re-scans the
     // file from line 0 PER entry (~166ms/call on a 31MB/12.7K-line chain), turning
     // the newest-first marker scan into O(n × linecount) disk thrash — measured
-    // ~1530s for a full scan, blowing the 120s condense-worker timeout. loop16
-    // dogfood 2026-06-20: a 31MB file fell UNDER the 50MB rawLine hot-path and
+    // ~1530s for a full scan, blowing the 120s condense-worker timeout. Observed in
+    // dogfooding 2026-06-20: a 31MB file fell UNDER the 50MB rawLine hot-path and
     // self-pruned only after ~4 attempts / a stale-lock sweep.
     if (chainEntry?.data) return chainEntry.data;
     return readJsonlLine(filePath, chainEntry.line);
@@ -114,7 +114,7 @@ export async function handlePruneToHandoff(args = {}) {
   //   2. Marker must appear at the START of a line (preceded by \n or start)
   //      and followed by whitespace or end. This excludes backtick-quoted
   //      mentions like `## SESSION HANDOFF` and inline references.
-  // Real-world catch from loop16 dogfood: chain had 11 marker occurrences;
+  // Real-world catch from dogfooding: chain had 11 marker occurrences;
   // newest assistant occurrence was a quote of the prompt, not the actual
   // hand-off ~7 turns earlier.
   // Re-read full bodies from disk because chain entries may be lightweight
